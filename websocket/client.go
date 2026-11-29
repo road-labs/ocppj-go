@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,7 @@ import (
 //
 // - concurrency safe by default
 // - ping handling enabled by default
+// - verification of subprotocol pick
 // - graceful websocket close using websocket close frames
 // - read and write timeouts automatically applied
 type Client struct {
@@ -54,6 +56,18 @@ func Open(ctx context.Context, targetURL string, opts ...ClientOption) (*Client,
 	conn, _, err := dialer.DialContext(ctx, targetURL, nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if len(conf.Subprotocols) > 0 {
+		selected := conn.Subprotocol()
+		if selected == "" {
+			_ = conn.Close()
+			return nil, errors.New("server did not select a subprotocol")
+		}
+		if !slices.Contains(conf.Subprotocols, selected) {
+			_ = conn.Close()
+			return nil, fmt.Errorf("server selected an unexpected subprotocol %q", selected)
+		}
 	}
 
 	return newClient(conn, u.Host, conf.ReadTimeout, conf.WriteTimeout, conf.GracefulCloseTimeout, conf.PingInterval), nil
